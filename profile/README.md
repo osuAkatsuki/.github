@@ -13,19 +13,19 @@ flowchart TB
     staff(["Staff"])
 
     subgraph Entry["Entry points"]
-        bancho["bancho-service-rs#nbsp;#nbsp;<br/>c.akatsuki.gg#nbsp;#nbsp;"]
-        score["score-service-rs#nbsp;#nbsp;<br/>osu.akatsuki.gg#nbsp;#nbsp;"]
-        website["website#nbsp;#nbsp;<br/>akatsuki.gg#nbsp;#nbsp;"]
-        admin["admin-panel#nbsp;#nbsp;<br/>old.akatsuki.gg#nbsp;#nbsp;"]
+        bancho["bancho-service-rs<br/>c.akatsuki.gg"]
+        score["score-service-rs<br/>osu.akatsuki.gg"]
+        website["website<br/>akatsuki.gg"]
+        admin["admin-panel<br/>old.akatsuki.gg"]
     end
 
     subgraph Shared["Shared services"]
-        perf["performance-service#nbsp;#nbsp;"]
-        beatmaps["beatmaps-service#nbsp;#nbsp;"]
-        api["akatsuki-api#nbsp;#nbsp;"]
-        history["profile-history-service#nbsp;#nbsp;"]
-        users["users-service#nbsp;#nbsp;"]
-        assets["assets-service#nbsp;#nbsp;"]
+        perf["performance-service"]
+        beatmaps["beatmaps-service"]
+        api["akatsuki-api"]
+        history["profile-history-service"]
+        users["users-service"]
+        assets["assets-service"]
     end
 
     subgraph Messaging
