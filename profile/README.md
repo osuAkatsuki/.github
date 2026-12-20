@@ -7,7 +7,7 @@ It runs as a set of services on one server. They share one MySQL database and ta
 ## Architecture
 
 ```mermaid
-%%{init: {"flowchart": {"htmlLabels": false}}}%%
+%%{init: {"themeVariables": {"fontFamily": "Arial, Helvetica, sans-serif"}}}%%
 flowchart TB
     osu(["osu! client"])
     browser(["Web browser"])
