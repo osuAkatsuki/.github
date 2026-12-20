@@ -7,16 +7,21 @@ It runs as a set of services on one server. They share one MySQL database and ta
 ## Architecture
 
 ```mermaid
+%%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart TB
     osu(["osu! client"])
     browser(["Web browser"])
     staff(["Staff"])
 
     subgraph Entry["Entry points"]
-        bancho["bancho-service-rs<br/>c.akatsuki.gg"]
-        score["score-service-rs<br/>osu.akatsuki.gg"]
-        website["website<br/>akatsuki.gg"]
-        admin["admin-panel<br/>old.akatsuki.gg"]
+        bancho["`bancho-service-rs
+c.akatsuki.gg`"]
+        score["`score-service-rs
+osu.akatsuki.gg`"]
+        website["`website
+akatsuki.gg`"]
+        admin["`admin-panel
+old.akatsuki.gg`"]
     end
 
     subgraph Shared["Shared services"]
