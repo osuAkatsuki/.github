@@ -7,30 +7,25 @@ It runs as a set of services on one server. They share one MySQL database and ta
 ## Architecture
 
 ```mermaid
-%%{init: {"themeVariables": {"fontFamily": "Arial, Helvetica, sans-serif"}}}%%
 flowchart TB
     osu(["osu! client"])
     browser(["Web browser"])
     staff(["Staff"])
 
     subgraph Entry["Entry points"]
-        bancho["`bancho-service-rs
-c.akatsuki.gg`"]
-        score["`score-service-rs
-osu.akatsuki.gg`"]
-        website["`website
-akatsuki.gg`"]
-        admin["`admin-panel
-old.akatsuki.gg`"]
+        bancho["bancho-service-rs#nbsp;#nbsp;<br/>c.akatsuki.gg#nbsp;#nbsp;"]
+        score["score-service-rs#nbsp;#nbsp;<br/>osu.akatsuki.gg#nbsp;#nbsp;"]
+        website["website#nbsp;#nbsp;<br/>akatsuki.gg#nbsp;#nbsp;"]
+        admin["admin-panel#nbsp;#nbsp;<br/>old.akatsuki.gg#nbsp;#nbsp;"]
     end
 
     subgraph Shared["Shared services"]
-        perf["performance-service"]
-        beatmaps["beatmaps-service"]
-        api["akatsuki-api"]
-        history["profile-history-service"]
-        users["users-service"]
-        assets["assets-service"]
+        perf["performance-service#nbsp;#nbsp;"]
+        beatmaps["beatmaps-service#nbsp;#nbsp;"]
+        api["akatsuki-api#nbsp;#nbsp;"]
+        history["profile-history-service#nbsp;#nbsp;"]
+        users["users-service#nbsp;#nbsp;"]
+        assets["assets-service#nbsp;#nbsp;"]
     end
 
     subgraph Messaging
