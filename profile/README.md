@@ -7,40 +7,25 @@ It runs as a set of services on one server. They share one MySQL database and ta
 ## Architecture
 
 ```mermaid
-flowchart LR
-    subgraph Clients
-        osu(["osu! client"])
-        browser(["Web browser"])
-        paypal(["PayPal"])
-        discord(["Discord"])
-        twitch(["Twitch chat"])
-    end
+flowchart TB
+    osu(["osu! client"])
+    browser(["Web browser"])
+    staff(["Staff"])
 
-    subgraph Game
+    subgraph Entry["Entry points"]
         bancho["bancho-service-rs<br/>c.akatsuki.gg"]
         score["score-service-rs<br/>osu.akatsuki.gg"]
-    end
-
-    subgraph Web["Website and accounts"]
         website["website<br/>akatsuki.gg"]
-        api["akatsuki-api<br/>akatsuki.gg/api"]
-        history["profile-history-service"]
-        assets["assets-service<br/>a.akatsuki.gg"]
         admin["admin-panel<br/>old.akatsuki.gg"]
+    end
+
+    subgraph Shared["Shared services"]
+        perf["performance-service"]
+        beatmaps["beatmaps-service"]
+        api["akatsuki-api"]
+        history["profile-history-service"]
         users["users-service"]
-        payments["payments-service"]
-    end
-
-    subgraph Shared["pp and beatmaps"]
-        perf["performance-service<br/>performance.akatsuki.gg"]
-        reworks["rework-frontend<br/>reworks.akatsuki.gg"]
-        beatmaps["beatmaps-service<br/>beatmaps.akatsuki.gg"]
-    end
-
-    subgraph Bots
-        mgmtbot["management-discord-bot"]
-        aibot["ai-discord-bot"]
-        twitchbot["akatsuki-twitch-bot"]
+        assets["assets-service"]
     end
 
     subgraph Messaging
@@ -48,65 +33,38 @@ flowchart LR
         rmq[("RabbitMQ")]
     end
 
-    subgraph External["External services"]
-        osuapi(["osu! API"])
-        mirrors(["Beatmap mirrors"])
-        mailgun(["Mailgun"])
-        openai(["OpenAI"])
-    end
-
-    %% Clients
-    osu --> bancho
-    osu --> score
+    osu --> bancho & score
     browser --> website
-    paypal -->|"payment notifications"| payments
-    discord --> mgmtbot & aibot
-    twitch --> twitchbot
+    staff --> admin
 
-    %% HTTP calls between services
+    score --> perf & beatmaps & bancho
+    bancho --> perf & beatmaps
     website --> api & history & bancho
-    api --> beatmaps
-    score --> beatmaps & perf & bancho
-    bancho --> beatmaps & perf
-    perf --> beatmaps
-    reworks --> perf
     admin --> bancho & users & assets
+    perf --> beatmaps
+    api --> beatmaps
     users --> assets
-    mgmtbot --> api & perf & beatmaps & score
-    twitchbot --> api & bancho
 
-    %% External services
-    beatmaps --> osuapi & mirrors
-    api --> mailgun
-    aibot --> openai
-
-    %% Messages
-    admin & users & score & perf -.->|"peppy:* events"| redis
-    redis -.-> bancho
-    score -.->|"submitted scores"| rmq
-    perf <-.->|"rework_queue"| rmq
+    score & admin & users -. "peppy:* events" .-> redis
+    redis -. "peppy:* events" .-> bancho
+    score -. "submitted scores" .-> rmq
 
     classDef client fill:#e1f5fe,stroke:#01579b,color:#01579b
-    classDef game fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
-    classDef web fill:#fff3e0,stroke:#e65100,color:#bf360c
+    classDef entry fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
     classDef shared fill:#f3e5f5,stroke:#7b1fa2,color:#4a148c
-    classDef bot fill:#e3f2fd,stroke:#1565c0,color:#0d47a1
     classDef data fill:#fce4ec,stroke:#c2185b,color:#880e4f
-    classDef external fill:#eceff1,stroke:#546e7a,color:#37474f
 
-    class osu,browser,paypal,discord,twitch client
-    class bancho,score game
-    class website,api,history,assets,admin,users,payments web
-    class perf,reworks,beatmaps shared
-    class mgmtbot,aibot,twitchbot bot
+    class osu,browser,staff client
+    class bancho,score,website,admin entry
+    class perf,beatmaps,api,history,users,assets shared
     class redis,rmq data
-    class osuapi,mirrors,mailgun,openai external
 ```
 
-Solid arrows are HTTP calls and dotted arrows are messages. The diagram leaves out four things:
+Solid arrows are HTTP calls and dotted arrows are messages. The diagram shows how the game and the website work. Everything else is in the tables below:
 
+- **Other services:** the bots, payments-service and rework-frontend (see [Services](#services) and [HTTP calls](#http-calls)).
 - **Shared data stores:** most services read and write the shared MySQL database and Redis (see [Data stores](#data-stores)).
-- **The public request path:** Cloudflare and nginx sit in front of every public service.
+- **The public request path:** Cloudflare and nginx sit in front of every public service (see [Request path](#request-path)).
 - **Scheduled jobs.**
 - **Anticheat:** those services are private.
 
