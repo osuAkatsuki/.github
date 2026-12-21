@@ -1,355 +1,355 @@
 # Akatsuki
 
-Akatsuki is a microservices-based [osu!](https://osu.ppy.sh) private server. The services communicate via shared MySQL database, Redis pub/sub, and RabbitMQ message queues.
+[Akatsuki](https://akatsuki.gg) is an [osu!](https://osu.ppy.sh) private server with separate rankings for vanilla, relax and autopilot play.
 
-**Website:** [akatsuki.gg](https://akatsuki.gg)
+It runs as a set of services on one server. They share one MySQL database and talk to each other over HTTP, Redis pub/sub and RabbitMQ.
 
-## Service Architecture
+## Architecture
 
 ```mermaid
 flowchart TB
-    subgraph External["External Clients"]
-        osu(["osu! Game Client"])
-        web(["Web Browser"])
-        discordclient(["Discord"])
+    osu(["osu! client"])
+    browser(["Web browser"])
+    staff(["Staff"])
+
+    subgraph Entry["Entry points"]
+        bancho["bancho-service-rs<br/>c.akatsuki.gg"]
+        score["score-service-rs<br/>osu.akatsuki.gg"]
+        website["website<br/>akatsuki.gg"]
+        admin["admin-panel<br/>old.akatsuki.gg"]
     end
 
-    subgraph Nginx["nginx-conf (Reverse Proxy)"]
-        ng{{"Rate Limiting & Routing"}}
+    subgraph Shared["Shared services"]
+        perf["performance-service"]
+        beatmaps["beatmaps-service"]
+        api["akatsuki-api"]
+        history["profile-history-service"]
+        users["users-service"]
+        assets["assets-service"]
     end
 
-    subgraph Public["Public-Facing Services"]
-        bancho["bancho-service-rs<br/>(Rust/Axum) :5001"]
-        hanayo["hanayo<br/>(Go/Gin) :46221"]
-        akweb["akatsuki-web<br/>(React/TypeScript) :3000"]
-        api["akatsuki-api<br/>(Go/FastHTTP) :40001"]
-        admin["admin-panel<br/>(PHP) :8000"]
-        score["score-service<br/>(Python/FastAPI) :7000"]
+    subgraph Messaging
+        redis[("Redis pub/sub")]
+        rmq[("RabbitMQ")]
     end
 
-    subgraph Internal["Internal Services"]
-        beatmaps["beatmaps-service<br/>(Python/FastAPI) :8080"]
-        perf["performance-service<br/>(Rust/Axum) :8665"]
-        users["users-service<br/>(Python/FastAPI) :8000"]
-        assets["assets-service<br/>(Python/FastAPI) :8000"]
-        payments["payments-service<br/>(Python/FastAPI) :8000"]
-        history["profile-history-service<br/>(Python/FastAPI) :8000"]
-    end
+    osu --> bancho & score
+    browser --> website
+    staff --> admin
 
-    subgraph Background["Background Jobs"]
-        cron["new-cron<br/>(Python/asyncio)"]
-        backup["sql-backup-job<br/>(Bash/Python)"]
-    end
+    score --> perf & beatmaps & bancho
+    bancho --> perf & beatmaps
+    website --> api & history & bancho
+    admin --> bancho & users & assets
+    perf --> beatmaps
+    api --> beatmaps
+    users --> assets
 
-    subgraph Bots["Discord Bots"]
-        aibot["ai-discord-bot<br/>(Python/discord.py)"]
-        mgmtbot["management-discord-bot<br/>(Python/discord.py)"]
-    end
+    score & admin & users -. "peppy:* events" .-> redis
+    redis -. "peppy:* events" .-> bancho
+    score -. "passed scores" .-> rmq
 
-    subgraph Data["Data Stores"]
-        mysql[("MySQL<br/>Shared Database")]
-        redis[("Redis<br/>Cache & Pub/Sub")]
-        s3[("S3<br/>Replays & Avatars")]
-        amqp[("RabbitMQ<br/>Event Queue")]
-        postgres[("PostgreSQL<br/>AI Bot Data")]
-    end
-
-    subgraph ExternalAPIs["External APIs"]
-        osuapi["osu! API v1/v2"]
-        mirrors["Beatmap Mirrors"]
-        mailgun["Mailgun"]
-        discord["Discord Webhooks"]
-        amplitude["Amplitude"]
-        paypal["PayPal IPN"]
-        openai["OpenAI/DeepSeek"]
-    end
-
-    %% Client connections
-    osu --> ng
-    web --> ng
-    discordclient --> aibot
-    discordclient --> mgmtbot
-
-    %% Nginx routing
-    ng -->|"c.akatsuki.gg"| bancho
-    ng -->|"akatsuki.gg"| hanayo
-    ng -->|"new.akatsuki.gg"| akweb
-    ng -->|"akatsuki.gg/api/"| api
-    ng -->|"old.akatsuki.gg"| admin
-    ng -->|"osu.akatsuki.gg/web/"| score
-    ng -->|"a.akatsuki.gg"| assets
-
-    %% Service-to-service HTTP
-    bancho -->|"beatmap lookup"| beatmaps
-    bancho -->|"PP calc"| perf
-    score -->|"beatmap data"| beatmaps
-    score -->|"PP calc"| perf
-    score -->|"match details"| bancho
-    hanayo -->|"user data"| api
-    hanayo -->|"match history"| bancho
-    hanayo -->|"beatmaps"| beatmaps
-    akweb -->|"all data"| api
-    admin -->|"user mgmt"| users
-    admin -->|"player data"| bancho
-    perf -->|".osu files"| beatmaps
-    users -->|"avatars"| assets
-
-    %% External APIs
-    beatmaps --> osuapi
-    beatmaps --> mirrors
-    users --> mailgun
-    bancho --> discord
-    score --> discord
-    score --> amplitude
-    hanayo --> amplitude
-    payments --> paypal
-    aibot --> openai
-    mgmtbot --> discord
-
-    %% Data store connections
-    bancho & score & api & hanayo & admin --> mysql
-    bancho & score & api & hanayo & admin --> redis
-    beatmaps & perf & users --> mysql
-    perf & users --> redis
-    score & beatmaps & users & assets --> s3
-    payments & history & cron --> mysql
-    aibot --> postgres
-    backup -->|"dumps"| mysql
-    backup -->|"stores"| s3
-
-    %% AMQP flows
-    perf <-->|"rework queue"| amqp
-
-    %% Redis Pub/Sub
-    redis -.->|"peppy:*"| bancho
-    users -.->|"peppy:ban"| redis
-
-    %% Styling
     classDef client fill:#e1f5fe,stroke:#01579b,color:#01579b
-    classDef nginx fill:#fff3e0,stroke:#e65100,color:#e65100
-    classDef public fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
-    classDef internal fill:#f3e5f5,stroke:#7b1fa2,color:#4a148c
+    classDef entry fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    classDef shared fill:#f3e5f5,stroke:#7b1fa2,color:#4a148c
     classDef data fill:#fce4ec,stroke:#c2185b,color:#880e4f
-    classDef external fill:#eceff1,stroke:#546e7a,color:#37474f
-    classDef background fill:#fff8e1,stroke:#f57f17,color:#f57f17
-    classDef bot fill:#e3f2fd,stroke:#1565c0,color:#1565c0
 
-    class osu,web,discordclient client
-    class ng nginx
-    class bancho,hanayo,akweb,api,admin,score public
-    class beatmaps,perf,users,assets,payments,history internal
-    class mysql,redis,s3,amqp,postgres data
-    class osuapi,mirrors,mailgun,discord,amplitude,paypal,openai external
-    class cron,backup background
-    class aibot,mgmtbot bot
+    class osu,browser,staff client
+    class bancho,score,website,admin entry
+    class perf,beatmaps,api,history,users,assets shared
+    class redis,rmq data
 ```
+
+Solid arrows are HTTP calls and dotted arrows are messages. The diagram shows how the game and the website work. Everything else is in the tables below:
+
+- **Other services:** the bots, payments-service and rework-frontend (see [Services](#services) and [HTTP calls](#http-calls)).
+- **Shared data stores:** most services read and write the shared MySQL database and Redis (see [Data stores](#data-stores)).
+- **The public request path:** Cloudflare and nginx sit in front of every public service (see [Request path](#request-path)).
+- **Scheduled jobs.**
+- **Anticheat:** those services are private.
 
 ## Services
 
-| Service                     | Language          | Purpose                                 |
-| --------------------------- | ----------------- | --------------------------------------- |
-| **nginx-conf**              | nginx             | Reverse proxy, routing, rate limiting   |
-| **bancho-service-rs**       | Rust/Axum         | Real-time game server (osu! protocol)   |
-| **score-service**           | Python/FastAPI    | Score submission & processing           |
-| **beatmaps-service**        | Python/FastAPI    | Beatmap metadata & file distribution    |
-| **performance-service**     | Rust/Axum         | PP calculation & rework management      |
-| **users-service**           | Python/FastAPI    | User identity & authentication          |
-| **akatsuki-api**            | Go/FastHTTP       | Public REST API                         |
-| **hanayo**                  | Go/Gin            | Public website frontend                 |
-| **akatsuki-web**            | React/TypeScript  | New SPA frontend (POC/experimental)     |
-| **admin-panel**             | PHP               | Administrative interface                |
-| **assets-service**          | Python/FastAPI    | Avatar & asset storage with moderation  |
-| **payments-service**        | Python/FastAPI    | PayPal IPN & donor privilege management |
-| **profile-history-service** | Python/FastAPI    | User stats history tracking             |
-| **ai-discord-bot**          | Python/discord.py | AI chat bot (GPT-4/DeepSeek)            |
-| **management-discord-bot**  | Python/discord.py | Scorewatch voting & player reporting    |
-| **new-cron**                | Python/asyncio    | Scheduled maintenance jobs              |
-| **sql-backup-job**          | Bash/Python       | MySQL backup to S3                      |
-| **mysql-database**          | SQL               | Database schema & migrations            |
-| **k8s-infra**               | Terraform/YAML    | Kubernetes cluster & infrastructure     |
+Each service has its own repository and, except sql-backup-job, its own Docker image. Several images run in more than one role, chosen by the `APP_COMPONENT` environment variable (see [Components](#components)).
 
-## Communication Patterns
+### Game
 
-- **Shared Database**: All services connect to the same MySQL instance
-- **Redis Pub/Sub**: Real-time events on `peppy:*` channels (ban, silence, disconnect, update_cached_stats, etc.)
-- **HTTP REST**: Inter-service communication
-- **AMQP**: performance-service uses message queues for background PP recalculation
+| Repository                                                            | Stack      | Serves                 | What it does                                                                                                                                            |
+| --------------------------------------------------------------------- | ---------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [bancho-service-rs](https://github.com/osuAkatsuki/bancho-service-rs) | Rust, Axum | `c.akatsuki.gg`        | The osu! game server ("Bancho"): login, presence, chat, spectating, multiplayer and in-game bot commands. Applies moderation events it gets from Redis. |
+| [score-service-rs](https://github.com/osuAkatsuki/score-service-rs)   | Rust, Axum | `osu.akatsuki.gg/web/` | The osu! client's web endpoints: score submission, beatmap leaderboards, replays, screenshots and osu!direct.                                           |
 
-### Inter-Service HTTP Calls
+### Website and accounts
 
-| Caller              | Target              | Purpose                        |
-| ------------------- | ------------------- | ------------------------------ |
-| bancho-service-rs   | beatmaps-service    | Beatmap metadata               |
-| bancho-service-rs   | performance-service | PP calculation                 |
-| score-service       | beatmaps-service    | Beatmap data                   |
-| score-service       | performance-service | PP calculation                 |
-| score-service       | bancho-service-rs   | Match info, chat announcements |
-| hanayo              | akatsuki-api        | User data, leaderboards        |
-| hanayo              | bancho-service-rs   | Match history                  |
-| hanayo              | beatmaps-service    | Beatmap pages                  |
-| admin-panel         | users-service       | User management                |
-| admin-panel         | bancho-service-rs   | Player actions                 |
-| performance-service | beatmaps-service    | .osu file download             |
+| Repository                                                                        | Stack                                                      | Serves                               | What it does                                                                                                                                                                                             |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [website](https://github.com/osuAkatsuki/website)                                 | TypeScript, React, TanStack Start, server-rendered on Node | `akatsuki.gg`                        | The website. It has no database and no secrets: it reads and changes everything through akatsuki-api, except rank history (profile-history-service) and online status (bancho-service-rs).               |
+| [akatsuki-api](https://github.com/osuAkatsuki/akatsuki-api)                       | Go, fasthttp                                               | `akatsuki.gg/api/`                   | The public REST API (`/api/v1`, plus the osu! API v1–compatible `/api/get_*`). Also the website's backend: sign-in, registration, password recovery, settings, avatar and background uploads, and email. |
+| [profile-history-service](https://github.com/osuAkatsuki/profile-history-service) | Python, FastAPI                                            | `akatsuki.gg/api/v1/profile-history` | Records every player's rank and pp once a day, and serves the history and peak rank shown on profiles.                                                                                                   |
+| [assets-service](https://github.com/osuAkatsuki/assets-service)                   | Python, FastAPI                                            | `a.akatsuki.gg`                      | Serves avatars and profile backgrounds from object storage, and deletes them on request.                                                                                                                 |
+| [admin-panel](https://github.com/osuAkatsuki/admin-panel)                         | PHP                                                        | `old.akatsuki.gg`                    | Staff tools for moderating players and managing beatmaps, badges and server settings.                                                                                                                    |
+| [users-service](https://github.com/osuAkatsuki/users-service)                     | Python, FastAPI                                            | internal                             | Deletes and anonymises accounts when admin-panel asks it to.                                                                                                                                             |
+| [payments-service](https://github.com/osuAkatsuki/payments-service)               | Python, FastAPI                                            | `payments.akatsuki.gg`               | Receives PayPal payment notifications and grants Akatsuki+ perks.                                                                                                                                        |
 
-### Redis Pub/Sub Channels
+### pp and beatmaps
 
-| Channel                     | Publishers                 | Subscribers       | Purpose                 |
-| --------------------------- | -------------------------- | ----------------- | ----------------------- |
-| `peppy:ban`                 | users-service, admin-panel | bancho-service-rs | Disconnect banned users |
-| `peppy:unban`               | admin-panel                | bancho-service-rs | Allow reconnection      |
-| `peppy:silence`             | admin-panel                | bancho-service-rs | Mute users in chat      |
-| `peppy:disconnect`          | admin-panel                | bancho-service-rs | Force disconnect        |
-| `peppy:notification`        | various                    | bancho-service-rs | Send notifications      |
-| `peppy:change_username`     | users-service              | bancho-service-rs | Update cached name      |
-| `peppy:update_cached_stats` | score-service              | bancho-service-rs | Refresh user stats      |
+| Repository                                                                | Stack                   | Serves                    | What it does                                                                                                                                                        |
+| ------------------------------------------------------------------------- | ----------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [performance-service](https://github.com/osuAkatsuki/performance-service) | Rust, Axum              | `performance.akatsuki.gg` | Calculates pp for every score. Also runs pp reworks: experimental pp versions with their own leaderboards.                                                          |
+| [rework-frontend](https://github.com/osuAkatsuki/rework-frontend)         | Python, FastAPI, Jinja2 | `reworks.akatsuki.gg`     | The website for pp reworks: browse reworks and their leaderboards, and queue yourself for recalculation.                                                            |
+| [beatmaps-service](https://github.com/osuAkatsuki/beatmaps-service)       | Python, FastAPI         | `beatmaps.akatsuki.gg`    | Keeps beatmap metadata and ranked status in sync with osu!, serves `.osu` files, and downloads `.osz` files through mirrors. Only its `/public` routes are exposed. |
+| [akatsuki-pp-rs](https://github.com/osuAkatsuki/akatsuki-pp-rs)           | Rust library            | —                         | Akatsuki's fork of [rosu-pp](https://github.com/MaxOhn/rosu-pp), with its own relax and autopilot calculations. performance-service pins versions of it.            |
 
-### AMQP Queues
+### Scheduled jobs
 
-| Queue          | Publisher               | Consumer                      | Purpose          |
-| -------------- | ----------------------- | ----------------------------- | ---------------- |
-| `rework_queue` | performance-service API | performance-service processor | PP recalculation |
+| Repository                                                      | Stack        | Runs                                       | What it does                                                                                                                                  |
+| --------------------------------------------------------------- | ------------ | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| [new-cron](https://github.com/osuAkatsuki/new-cron)             | Python       | every 30 minutes                           | Rebuilds the Redis pp rankings and the homepage statistics, removes expired Akatsuki+ perks, and clears titles players no longer qualify for. |
+| [sql-backup-job](https://github.com/osuAkatsuki/sql-backup-job) | Bash, Python | daily at 04:00 UTC, retention at 06:00 UTC | Backs up the MySQL database to object storage, encrypted, and deletes old backups.                                                            |
 
-## Key Architectural Patterns
+profile-history-service and bancho-service-rs also have scheduled components (see [Components](#components)).
 
-### Multi-Component Services
+### Bots
 
-Several services run as multiple components controlled by `APP_COMPONENT` environment variable:
+| Repository                                                                      | Stack              | What it does                                                                                                                                       |
+| ------------------------------------------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [management-discord-bot](https://github.com/osuAkatsuki/management-discord-bot) | Python, discord.py | Staff workflows in Discord: player reports and scorewatch requests and votes, plus the titles, descriptions and thumbnails for scorewatch uploads. |
+| [ai-discord-bot](https://github.com/osuAkatsuki/ai-discord-bot)                 | Python, discord.py | Chat, file questions and image generation with OpenAI models, for an allow-list of Discord users.                                                  |
+| [akatsuki-twitch-bot](https://github.com/osuAkatsuki/akatsuki-twitch-bot)       | Python             | Watches the Twitch chats of streamers who linked their account and forwards beatmap requests to them in-game.                                      |
 
-**bancho-service-rs:**
+### Data and infrastructure
 
-- `api` - Main HTTP server handling osu! protocol
-- `cleanup-cron` - Background job to clean stale sessions/streams
-- `pubsub-daemon` - Listens to Redis `peppy:*` channels for events
+| Repository                                                      | Stack                                   | What it does                                                                                                                                                                          |
+| --------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [mysql-database](https://github.com/osuAkatsuki/mysql-database) | SQL, golang-migrate                     | Schema migrations for the `akatsuki` MySQL database: numbered, forward-only files that CI applies on merge.                                                                           |
+| [hetzner-infra](https://github.com/osuAkatsuki/hetzner-infra)   | Docker Compose, nginx, Terraform, shell | The production server: the Compose file for every service, nginx, host configuration, monitoring, Terraform and the bootstrap script. Also the guide to running the services locally. |
+| [akatsuki-cli](https://github.com/osuAkatsuki/akatsuki-cli)     | Python                                  | `akatsuki vault get`, which service images run at start to write their secrets from Vault into a `.env` file.                                                                         |
 
-**performance-service:**
+### Components
 
-- `api` - REST API server for PP calculation
-- `processor` - AMQP consumer for rework recalculation queue
-- `mass_recalc` - CLI for queuing mass recalculations
-- `individual_recalc` - CLI for single-user recalculation
+| Image                   | `APP_COMPONENT`                    | Role                                                                                 |
+| ----------------------- | ---------------------------------- | ------------------------------------------------------------------------------------ |
+| bancho-service-rs       | `api`                              | The game server.                                                                     |
+|                         | `pubsub-daemon`                    | Subscribes to the `peppy:*` Redis channels and applies each event to online players. |
+|                         | `cleanup-cron`                     | Every 5 minutes: removes stale sessions and packet streams.                          |
+| performance-service     | `api`                              | pp calculation and the rework API.                                                   |
+|                         | `processor`                        | Consumes `rework_queue` and recalculates a player's scores under a rework.           |
+|                         | `deploy`                           | Run by hand: recalculates pp for production scores and players after a pp change.    |
+|                         | `mass_recalc`, `individual_recalc` | Run by hand: queue every player, or one player, for a rework recalculation.          |
+| profile-history-service | `api`                              | Serves rank and pp history.                                                          |
+|                         | `crawler-cronjob`                  | Daily at 00:00 UTC: records every player's rank and pp.                              |
 
-**profile-history-service:**
+## How the services communicate
 
-- `api` - REST API server for historical data queries
-- `cron` - Background job for periodic stats snapshots
+### HTTP calls
 
-### Game Modes
+| Caller                 | Target                                                                | Purpose                                                                           |
+| ---------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| website                | akatsuki-api                                                          | Everything the site shows and changes, both server-side and from the browser.     |
+| website                | profile-history-service                                               | Rank and pp history graphs.                                                       |
+| website                | bancho-service-rs                                                     | Online player count and online status, through the public `c.akatsuki.gg/api/v1`. |
+| akatsuki-api           | beatmaps-service                                                      | Beatmap set pages.                                                                |
+| score-service-rs       | beatmaps-service                                                      | Beatmap lookups and osu!direct search.                                            |
+| score-service-rs       | performance-service                                                   | pp for each passed score.                                                         |
+| score-service-rs       | bancho-service-rs                                                     | Multiplayer match details, online checks, and announcing new #1 scores.           |
+| bancho-service-rs      | beatmaps-service                                                      | Beatmap lookups for chat commands.                                                |
+| bancho-service-rs      | performance-service                                                   | pp for `/np` and `!with`.                                                         |
+| performance-service    | beatmaps-service                                                      | `.osu` files.                                                                     |
+| rework-frontend        | performance-service                                                   | Reworks, their leaderboards, sign-in and the recalculation queue.                 |
+| admin-panel            | bancho-service-rs                                                     | Online players and bot announcements.                                             |
+| admin-panel            | users-service                                                         | Account deletion.                                                                 |
+| admin-panel            | assets-service                                                        | Resetting avatars.                                                                |
+| users-service          | assets-service                                                        | Deleting a deleted account's avatar and profile background.                       |
+| management-discord-bot | akatsuki-api, performance-service, beatmaps-service, score-service-rs | Scores, players, pp, beatmaps and replays for reports and scorewatch.             |
+| akatsuki-twitch-bot    | akatsuki-api                                                          | Beatmap details.                                                                  |
+| akatsuki-twitch-bot    | bancho-service-rs                                                     | Online checks and in-game messages to the streamer.                               |
 
-Standard osu! mode enum with relax/autopilot variants:
+### Redis pub/sub
 
-- 0=std, 1=taiko, 2=ctb, 3=mania
-- 4=std_rx, 5=taiko_rx, 6=ctb_rx (relax)
-- 8=std_ap (autopilot)
+bancho-service-rs's `pubsub-daemon` is the subscriber for every channel.
 
-### Score Submission Flow
+| Channel                     | Published by                                                                                                                 | What bancho-service-rs does                                  |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `peppy:ban`                 | admin-panel, bancho-service-rs (staff commands), score-service-rs (automatic restrictions), users-service (account deletion) | Removes the player from the rankings and tells them in chat. |
+| `peppy:unban`               | admin-panel, bancho-service-rs (staff commands)                                                                              | Puts the player back in the rankings and tells them in chat. |
+| `peppy:silence`             | admin-panel                                                                                                                  | Sends the silence to the player's client.                    |
+| `peppy:disconnect`          | admin-panel                                                                                                                  | Ends the player's session.                                   |
+| `peppy:change_username`     | admin-panel, score-service-rs (applies a pending name change)                                                                | Renames the player's session.                                |
+| `peppy:update_cached_stats` | score-service-rs, performance-service (`deploy`)                                                                             | Refreshes the stats and rank other players see.              |
+| `peppy:wipe`                | admin-panel                                                                                                                  | Removes the player from one mode's rankings.                 |
 
-1. Client POSTs encrypted score data to `/web/osu-submit-modular-selector.php`
-2. Decrypt using Rijndael cipher
-3. Validate score legitimacy
-4. Calculate performance points via performance-service
-5. Update user statistics in MySQL
-6. Update leaderboards in Redis sorted sets
-7. Check and unlock achievements
-8. Handle first place announcements via bancho
-9. Save replay to S3
-10. Publish event to AMQP queue
-11. Return response to client
+### RabbitMQ
 
-### Beatmap Distribution
+| Queue                                               | Publisher                                                                                   | Consumer                         | Purpose                                       |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------- | --------------------------------------------- |
+| `rework_queue`                                      | performance-service: `api` (a player queues themselves), `mass_recalc`, `individual_recalc` | performance-service: `processor` | Recalculate a player's scores under a rework. |
+| one queue per `SCORE_SUBMISSION_ROUTING_KEYS` entry | score-service-rs, after it stores a passed score                                            | anticheat                        | Every stored passed score, for analysis.      |
 
-beatmaps-service provides beatmap metadata and files via multi-mirror architecture:
+### Data stores
 
-- Dynamic weighted round-robin across multiple mirrors (Mino, Nerinyan, osu!direct)
-- Weights based on P75 latency + failure rate over 4-hour window
-- Automatic failover with max 2 retries across mirrors
-- Beatmap status freezing to prevent ranked maps from being downgraded
+**MySQL** holds Akatsuki's data in one database, `akatsuki`, which most services read and write. It holds users, scores (`scores`, `scores_relax` and `scores_ap`), beatmaps, stats, clans, badges, multiplayer matches and more. [mysql-database](https://github.com/osuAkatsuki/mysql-database) owns its schema. Grafana keeps its own state in a separate `grafana` database on the same server.
 
-### PP Calculation & Reworks
+**Redis** holds the rankings, bancho-service-rs's state, caches and rate limits, and carries the pub/sub channels above. These are the main key families:
 
-performance-service supports multiple PP algorithm versions (reworks) for experimentation:
+| Keys                                                                                  | Contents                                         | Written by                                                                                                                                                                                                | Read by                                                                                         |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `ripple:{leaderboard,relaxboard,autoboard}:{mode}[:{country}]`                        | pp rankings (sorted sets)                        | score-service-rs, new-cron (full rebuild) and performance-service (`deploy`); also bancho-service-rs, admin-panel and users-service when a player is restricted, unrestricted, deleted or changes country | akatsuki-api, bancho-service-rs, score-service-rs, performance-service, profile-history-service |
+| `akatsuki:bancho:*`                                                                   | Sessions, presences, packet streams, multiplayer | bancho-service-rs                                                                                                                                                                                         | bancho-service-rs                                                                               |
+| `akatsuki:wrong_passwords:*`                                                          | Wrong-password counters                          | akatsuki-api, bancho-service-rs, score-service-rs, admin-panel                                                                                                                                            | the same                                                                                        |
+| Homepage keys, such as `akatsuki:first_places:{mode}` and `akatsuki:top_plays:{mode}` | Homepage statistics and top plays                | new-cron                                                                                                                                                                                                  | akatsuki-api, admin-panel                                                                       |
+| `rework:*`                                                                            | Rework leaderboards and sessions                 | performance-service                                                                                                                                                                                       | performance-service                                                                             |
 
-- Users can queue themselves for recalculation against different rework versions
-- Separate leaderboards per rework
-- Background processor handles bulk recalculations via AMQP
+**RabbitMQ** carries the queues above.
 
-**PP Formula:**
+**PostgreSQL** holds the Discord bots' own data, in the `akatsuki_ai_bot` and `akatsuki_management_bot` databases.
+
+**Object storage** is one S3-compatible bucket on [Wasabi](https://wasabi.com):
+
+| Prefix                             | Written by             | Read by          |
+| ---------------------------------- | ---------------------- | ---------------- |
+| `replays/`                         | score-service-rs       | score-service-rs |
+| `screenshots/`                     | score-service-rs       | score-service-rs |
+| `beatmaps/` (`.osu` files)         | beatmaps-service       | beatmaps-service |
+| `avatars/`, `profile-backgrounds/` | akatsuki-api           | assets-service   |
+| `scorewatch/thumbnails/`           | management-discord-bot | —                |
+| `db-backups/`                      | sql-backup-job         | restores         |
+
+Vault's storage, Loki's logs and Thanos's metrics live in object storage too.
+
+## How things work
+
+### Score submission
+
+score-service-rs handles `POST osu.akatsuki.gg/web/osu-submit-modular-selector.php`:
+
+1. **Decrypt.** It decrypts the score with Rijndael (256-bit block, CBC).
+2. **Authenticate and check.** It authenticates the player and checks the client and the score for tampering. Some failed checks restrict the player automatically.
+3. **Look up the beatmap** in beatmaps-service. Scores with unrankable mods, or on maps without a leaderboard, are refused.
+4. **Ignore duplicates.** A Redis lock on the score's checksum makes a retried request wait; a score whose checksum is already stored is answered as accepted and not stored again.
+5. **Failed or quit scores** are stored and counted in the player's stats; nothing else happens.
+6. **Get pp** for passed scores from performance-service.
+7. **Store the score**, and mark the player's previous best on the map as superseded.
+8. **In the background**, upload the replay to object storage, then publish the score to RabbitMQ.
+9. **Automatic restriction.** If the pp is above the limit for the mode and mods (`pp_limits`), the player is restricted, unless they are whitelisted.
+10. **New personal best on a ranked map:** recalculate the player's total pp and accuracy, and update their place in the Redis rankings.
+11. **New #1:** record it in `scores_first` and announce it in `#announce` through bancho-service-rs.
+12. **Update stats.** Update the player's stats in MySQL, then publish `peppy:update_cached_stats`, so that the game shows the new numbers.
+13. **Achievements.** Unlock any achievements the score earned.
+14. **Respond.** Answer the client with the beatmap and overall ranking charts.
+
+A player's total pp is a weighted sum of their best 100 scores, plus a bonus for the number of ranked scores (n, counted up to 3,500):
 
 ```
-Total PP = SUM(score.pp * 0.95^index) + bonus_pp
-Bonus PP = 416.6667 * (1 - 0.995^score_count)
+total pp = Σ pp(i) × 0.95^i  (over the best 100 scores, i = 0 for the best one)
+         + 416.6667 × (1 − 0.995^n)
 ```
 
-## Tech Stack
+### Website sign-in
 
-| Category           | Technologies                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------- |
-| **Languages**      | Rust, Python, Go, TypeScript, PHP, Bash                                               |
-| **Web Frameworks** | Axum, FastAPI, Gin, FastHTTP, React                                                   |
-| **Databases**      | MySQL, Redis, PostgreSQL                                                              |
-| **Message Queue**  | RabbitMQ (AMQP)                                                                       |
-| **Storage**        | S3-compatible object storage                                                          |
-| **Reverse Proxy**  | nginx                                                                                 |
-| **Discord Bots**   | discord.py                                                                            |
-| **External APIs**  | osu! API v1/v2, Mailgun, Discord, Amplitude, PayPal, OpenAI/DeepSeek, AWS Rekognition |
+1. The browser posts the credentials to `akatsuki.gg/api/v1/session`, which is akatsuki-api.
+2. akatsuki-api checks the password and stores a session token in MySQL.
+3. It sets the token in an HttpOnly cookie that expires 30 days after sign-in. In MySQL, the token stays valid as long as it has been used in the last 30 days.
+4. When the website renders a page on the server, it forwards the visitor's cookie and IP address to akatsuki-api.
+
+Registration, password recovery and email changes also live in akatsuki-api. It sends email through Mailgun and asks for reCAPTCHA at registration, for password recovery, and after too many wrong passwords.
+
+admin-panel has its own sign-in, for staff.
+
+### Beatmaps
+
+beatmaps-service fills the `beatmaps` table from osu!. Other services change some columns directly: staff commands in bancho-service-rs and admin-panel set ranked status, and score-service-rs updates play counts and ratings.
+
+- **Metadata and ranked status.** It gets metadata and ranked status from the osu! API (v1 for metadata and `.osu` files, v2 for search and set lookups), with a shared rate limit and back-off.
+- **Refresh on lookup.** When a map is looked up, it is refreshed from osu! if its data is older than 5 minutes (qualified), 10 minutes (pending) or a day (ranked, approved and loved). Maps nobody looks up are not refreshed.
+- **Frozen status.** Once Akatsuki sees a map ranked, approved or loved on osu!, at its first lookup or at a later refresh, the map is _frozen_: it keeps that status on Akatsuki even if osu! changes it later. Staff changes to ranked status in-game freeze the map too; admin-panel can also unrank and unfreeze it. Status changes and freezes are posted to Discord.
+- **`.osu` files** are cached in object storage. The cache is refreshed when the beatmap's checksum changes.
+- **`.osz` downloads** come from mirrors (currently [osu.direct](https://osu.direct) and [Nekoha](https://mirror.nekoha.moe)):
+  - Mirrors are ordered by their recent latency.
+  - For metadata and backgrounds, the two fastest are raced; for `.osz` files, only the fastest is tried first. The rest are tried in turn.
+  - A mirror that fails 3 times in a row is skipped for 30 seconds.
+
+### pp and reworks
+
+performance-service calculates pp with [akatsuki-pp-rs](https://github.com/osuAkatsuki/akatsuki-pp-rs). score-service-rs calls it for every passed score, and bancho-service-rs calls it for `/np` and `!with`.
+
+A _rework_ is an experimental pp version: a different pinned version of a pp calculation library.
+
+1. Players open a rework on [reworks.akatsuki.gg](https://reworks.akatsuki.gg) and queue themselves.
+2. performance-service's `processor` recalculates their scores into separate rework tables and a rework leaderboard.
+3. Applying a pp change to production is a separate, manual step: the `deploy` component.
+
+## Game modes
+
+| Value | Mode                             |
+| ----- | -------------------------------- |
+| 0–3   | osu!, taiko, catch, mania        |
+| 4–6   | osu!, taiko and catch with relax |
+| 8     | osu! with autopilot              |
 
 ## Infrastructure
 
-### Cloud Architecture
+### Server
 
-| Provider         | Purpose                                       |
-| ---------------- | --------------------------------------------- |
-| **DigitalOcean** | Kubernetes worker nodes, nginx reverse proxy  |
-| **Cloudflare**   | DNS, CDN, DDoS protection, SSL certificates   |
-| **Docker Hub**   | Container registry (osuakatsuki organization) |
-| **AWS S3**       | Object storage (replays, avatars, beatmaps)   |
-| **Datadog**      | APM, logs, metrics, monitoring                |
-| **Vault**        | Secrets management                            |
+Production is one [Hetzner Cloud](https://www.hetzner.com/cloud) server: 8 vCPUs, 16 GB of memory, Ubuntu 24.04, in Nuremberg.
 
-### Kubernetes
+- **Installed directly on the host:** nginx, MySQL 8.0, Redis 7.0, RabbitMQ 3.12, PostgreSQL 16 and HashiCorp Vault.
+- **In Docker containers:** every service except sql-backup-job, which runs from a checkout on the host. [hetzner-infra](https://github.com/osuAkatsuki/hetzner-infra)'s Compose file defines them.
+- **Scheduled jobs:** the host's crontab starts them with `docker compose run`, except sql-backup-job, which it runs from the checkout.
 
-- **Version**: Kubernetes v1.28 (self-managed via kubeadm)
-- **Container Runtime**: Docker with cri-dockerd
-- **Service Mesh**: Istio (optional)
-- **Workers**: 2 nodes in DigitalOcean VPC
-
-### Reverse Proxy Architecture (Two-Layer)
-
-Both nginx configurations run in production as a two-layer proxy:
+### Request path
 
 ```
-Cloudflare → public-rev-proxy → k8s-rev-proxy → K8s Services
-                   │
-                   └──→ OVH services (direct)
+client ─▶ Cloudflare ─▶ nginx on the server (TLS, per-hostname routing, rate limits) ─▶ service port
 ```
 
-**Layer 1: public-rev-proxy**
+- **Cloudflare** serves DNS and proxies every public hostname.
+- **The firewall:** the Hetzner Cloud firewall and the host's iptables accept HTTP and HTTPS only from Cloudflare's address ranges.
+- **nginx** routes each hostname and path to a service's port on the host. The hostnames are in [Services](#services).
 
-- Runs on mysql-master01 VM (outside K8s)
-- First ingress point from Cloudflare
-- Handles rate limiting at the edge
-- Routes to OVH services or K8s NodePort 30000
+### Secrets
 
-**Layer 2: k8s-rev-proxy**
+Vault runs on the host. Every service container except the website fetches its secrets from it at start, with `akatsuki vault get <service> production`. mysql-database's migration image reads Vault's HTTP API directly.
 
-- Runs as a pod inside K8s cluster
-- Entry point for traffic at NodePort 30000
-- Uses K8s service DNS for internal routing
+After a reboot, Vault is sealed. It must be unsealed by hand before the containers can start.
 
-### CI/CD Pipeline
+### Monitoring
 
-GitHub Actions → Docker Hub → Helm → Kubernetes
+Grafana shows metrics and logs, and sends alerts to Discord.
 
-1. Push to main/master triggers deployment
-2. Docker image built and pushed (tagged :latest and :sha)
-3. Helm upgrade using common-helm-charts base
-4. Atomic deployment with automatic rollback
+- **Prometheus** keeps recent metrics.
+- **Thanos** keeps older metrics in object storage: full resolution for 90 days, 5-minute averages for a year, and hourly averages for two years.
+- **Loki** stores logs.
+- **Grafana Alloy** collects the logs of containers, the system journal and cron jobs, and metrics for MySQL, Redis, containers and processes.
 
-## Code Style
+### Backups
 
-| Language       | Standards                                                   |
-| -------------- | ----------------------------------------------------------- |
-| **Python**     | Python 3.11+, mypy strict, Black formatter, trailing commas |
-| **Rust**       | cargo fmt, Clippy linting, async/await with Tokio           |
-| **Go**         | gofmt, middleware-based architecture                        |
-| **TypeScript** | ESLint, Prettier, strict mode, React hooks                  |
-| **PHP**        | PHP 7.4+, PSR-4 autoloading                                 |
+sql-backup-job dumps every table of the `akatsuki` database each day at 04:00 UTC. Each dump is compressed and encrypted with [age](https://age-encryption.org), then uploaded to object storage.
+
+At 06:00 UTC it prunes old backups:
+
+| Backup age        | Kept          |
+| ----------------- | ------------- |
+| up to 10 days     | every backup  |
+| 10 to 60 days     | one a week    |
+| 60 days to a year | one a month   |
+| over a year       | one a quarter |
+
+### Deployment
+
+- **Services.** A push to a service's default branch makes GitHub Actions do three things:
+  1. Build the image.
+  2. Push it to `ghcr.io/osuakatsuki/<service>`, tagged `latest` and with the commit SHA.
+  3. SSH to the server and run `docker compose pull` for that service, then `docker compose up -d` for long-running services. Scheduled jobs only pull; cron starts the new image on its next run.
+- **Database migrations.** mysql-database's CI runs its migrations image once on the server.
+- **Backups.** sql-backup-job's CI updates its checkout on the server.
+- **The server itself.** A push to hetzner-infra's `main` applies the host configuration and runs `docker compose up -d`.
+- **Terraform** in hetzner-infra manages the server, its firewall and the Cloudflare DNS records. Pull requests get a plan, and merges apply it.
+
+## Code checks
+
+| Language   | Checks                                                                                                                                                                                                                                                                     |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TypeScript | website: Prettier, `tsc`, ESLint, knip, dependency-cruiser, Vitest, a bundle-size budget and Playwright browser tests, all through `pnpm check` and `pnpm check:browser`.                                                                                                  |
+| Python     | Most repositories use pre-commit hooks: Black, isort or reorder-python-imports, add-trailing-comma and pyupgrade. beatmaps-service, users-service, profile-history-service, management-discord-bot and akatsuki-twitch-bot run mypy in CI, and assets-service runs pytest. |
+| Rust       | score-service-rs and akatsuki-pp-rs run Clippy and their tests in CI.                                                                                                                                                                                                      |
+| Go         | akatsuki-api runs `go build` and `go test` in CI.                                                                                                                                                                                                                          |
